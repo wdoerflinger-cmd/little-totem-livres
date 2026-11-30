@@ -104,6 +104,8 @@ main{padding-block:24px 120px}
 .b-ok{background:var(--citron)}.b-last{background:var(--etoile)}.b-sold{background:var(--carte);color:var(--gris)}
 .book h3{font-size:16px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .book .by{font-size:13px;color:var(--gris);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-4px}
+.snip{margin:0;font-size:12.5px;line-height:1.35;color:var(--gris);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.snip mark{background:color-mix(in srgb,var(--etoile) 55%,transparent);color:var(--encre);border-radius:3px;padding:0 2px}
 .book .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto}
 .price{font:700 18px var(--font-titre);font-variant-numeric:tabular-nums}
 .prices{display:flex;flex-direction:column;line-height:1.1;min-width:0}
@@ -236,7 +238,7 @@ footer a{color:#fff}
   <div class="wrap">
     <label class="search"><span class="visually-hidden" hidden>Rechercher</span>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="q" type="search" placeholder="Un titre, un auteur, une marque…" aria-label="Rechercher" autocomplete="off">
+      <input id="q" type="search" placeholder="Titre, auteur, thème… (ex. dinosaures, nuit, Berlin)" aria-label="Rechercher" autocomplete="off">
     </label>
     <select id="sort" aria-label="Trier">
       <option value="new">Derniers arrivés</option>
@@ -432,25 +434,61 @@ function badge(l){
   if(l.dispo === 1) return `<span class="badge b-last">Dernier exemplaire</span>`;
   return `<span class="badge b-ok">${l.dispo} dispo</span>`;
 }
+/* ---------- Recherche : titre, auteurs, série, éditeur… et résumé ----------
+   Sans accents ni majuscules, pluriels tolérés, mots courants ignorés. Tous les mots doivent être trouvés ;
+   si aucun article ne les contient tous, on affiche ceux qui en contiennent le plus. */
+const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const MOTS_VIDES = new Set("a au aux avec ce ces dans de des du en et il elle la le les leur ma mon mes ou par pour qui que sa se ses son sur ta ton tes un une the and of for".split(" "));
+const racine = (m) => m.length > 4 ? m.replace(/(s|x)$/, "") : m;
+function motsRecherche(){
+  return norm($("q").value).split(/[^a-z0-9]+/).filter(m => m && !MOTS_VIDES.has(m)).map(racine);
+}
+const CHAMPS = [["titre", 6], ["serie", 4], ["auteurs", 4], ["editeur", 2], ["langue", 2], ["age", 2], ["type", 2], ["resume", 1]];
+function trouve(l, m){                        // poids du meilleur champ qui contient le mot, 0 sinon
+  if(/^\d{6,}$/.test(m)) return l.isbn.includes(m) ? 6 : 0;
+  for(const [k, w] of CHAMPS){ const v = k === "type" ? typeOf(l) : l[k]; if(v && norm(v).includes(m)) return w; }
+  return 0;
+}
+let extraitMots = [];
 function liste(){
-  const q = $("q").value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const mots = motsRecherche(); extraitMots = mots;
   const ed = $("editeur").value, lg = $("langue").value, seulDispo = $("dispo").checked;
   let r = livres.filter(l => (!seulDispo || l.dispo > 0) && (!ed || (l.editeur || "").startsWith(ed)) &&
-    (!lg || splitLangs(l.langue).includes(lg)) && (!typeChoisi || typeOf(l) === typeChoisi) &&
-    (!q || [l.titre, l.auteurs, l.serie, l.editeur, l.isbn, l.langue, l.age, typeOf(l)].join(" ").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)));
+    (!lg || splitLangs(l.langue).includes(lg)) && (!typeChoisi || typeOf(l) === typeChoisi));
+  let partiel = false;
+  if(mots.length){
+    r.forEach(l => { const p = mots.map(m => trouve(l, m)); l._n = p.filter(Boolean).length; l._score = p.reduce((a, b) => a + b, 0); });
+    const tous = r.filter(l => l._n === mots.length);
+    if(tous.length || mots.length === 1) r = tous;
+    else { r = r.filter(l => l._n > 0); partiel = r.length > 0; }
+  }
   const s = $("sort").value;
   r.sort((a,b) => s === "titre" ? a.titre.localeCompare(b.titre, "fr")
     : s === "prix-asc" ? (vente(a) ?? 1e9) - (vente(b) ?? 1e9)
     : s === "prix-desc" ? (vente(b) ?? -1) - (vente(a) ?? -1)
+    : mots.length ? (b._n - a._n) || (b._score - a._score) || (b.t - a.t)          // pertinence quand on cherche
     : b.t - a.t);
   if(!seulDispo) r.sort((a,b) => (b.dispo > 0) - (a.dispo > 0));
+  r.partiel = partiel;
   return r;
+}
+/* Extrait du résumé autour du premier mot cherché qui n'est ni dans le titre ni dans les auteurs. */
+function extrait(l){
+  if(!extraitMots.length || !l.resume) return "";
+  const vus = norm([l.titre, l.auteurs, l.serie].join(" "));
+  const m = extraitMots.find(x => !vus.includes(x) && norm(l.resume).includes(x)); if(!m) return "";
+  const n = norm(l.resume), pos = n.indexOf(m), fin = Math.min(l.resume.length, pos + m.length + 55);
+  let deb = Math.max(0, pos - 45); if(deb > 0){ const sp = l.resume.indexOf(" ", deb); if(sp > -1 && sp < pos) deb = sp + 1; }   // commencer sur un mot entier
+  const avant = l.resume.slice(deb, pos), mot = l.resume.slice(pos, pos + m.length), apres = l.resume.slice(pos + m.length, fin);
+  const motFin = (apres.match(/^[^\s.,;:!?)»]*/) || [""])[0];      // compléter le mot (pluriel…)
+  return `${deb > 0 ? "…" : ""}${esc(avant)}<mark>${esc(mot + motFin)}</mark>${esc(apres.slice(motFin.length))}${fin < l.resume.length ? "…" : ""}`;
 }
 function afficher(){
   const r = liste(); const grid = $("grid"); grid.setAttribute("aria-busy", "false");
   const titres = livres.filter(l => l.dispo > 0).length, ex = livres.reduce((s,l) => s + Math.max(0, l.dispo), 0);
   $("count").innerHTML = `<b>${titres}</b> article${titres>1?"s":""} disponible${titres>1?"s":""}, <b>${ex}</b> exemplaire${ex>1?"s":""} en stock` +
-    (r.length !== (livres.filter(l => !$("dispo").checked || l.dispo > 0).length) ? ` · ${r.length} résultat${r.length>1?"s":""}` : "");
+    (r.length !== (livres.filter(l => !$("dispo").checked || l.dispo > 0).length) ? ` · ${r.length} résultat${r.length>1?"s":""}` : "") +
+    (r.partiel ? " · aucun article ne contient tous les mots, voici les plus proches" : "");
   if(!livres.length){ etat("Rien en rayon pour l'instant", "Les premiers articles arrivent bientôt."); return; }
   if(!r.length){ grid.innerHTML = `<div class="state" style="grid-column:1/-1"><h2>Rien trouvé</h2>Essayez un autre mot ou un autre filtre, ou affichez aussi les articles épuisés.</div>`; return; }
   grid.innerHTML = r.map(l => {
@@ -460,6 +498,7 @@ function afficher(){
         ? `<span class="lang" title="${esc(ls.join(" et "))}" aria-label="${ls.length > 1 ? "Bilingue : " : "Langue : "}${esc(ls.join(" et "))}">${esc(ls.map(langCode).join("·"))}</span>` : ""; })()}</button>
       <h3>${esc(l.titre)}</h3>
       <div class="by">${esc([estLivre(l) ? (l.auteurs || l.editeur) : l.editeur, l.age].filter(Boolean).join(" · "))}</div>
+      ${(() => { const x = extrait(l); return x ? `<p class="snip">${x}</p>` : ""; })()}
       <div class="foot">${prixHtml(l)}
         <button class="add" data-add="${l.isbn}" aria-pressed="${inSel}" ${l.dispo <= 0 ? "disabled" : ""}>${inSel ? "Choisi ✓" : "+ Choisir"}</button></div>
     </article>`;
