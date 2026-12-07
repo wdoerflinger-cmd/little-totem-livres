@@ -142,6 +142,26 @@ dialog::backdrop{background:rgba(16,20,60,.6)}
 .dots{display:flex;justify-content:center;gap:6px;margin-top:8px}
 .dots button{width:8px;height:8px;padding:0;border-radius:50%;border:none;background:var(--trait)}
 .dots button[aria-current="true"]{background:var(--corail);width:20px;border-radius:4px}
+/* Zoom : bouton loupe sur la photo de la fiche, puis visionneuse plein écran (pincer, double-toucher, molette, glisser). */
+.detail img.cover{cursor:zoom-in}
+.zoombtn{position:absolute;right:8px;bottom:8px;width:38px;height:38px;border-radius:50%;border:none;background:color-mix(in srgb,var(--carte) 90%,transparent);color:var(--encre);
+  display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px -6px rgba(0,0,0,.5)}
+.slider:not(.solo) .zoombtn{bottom:30px}
+#dlgZoom{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0;background:#0b0d1f;color:#fff;overflow:hidden}
+#dlgZoom::backdrop{background:#0b0d1f}
+.zstage{position:absolute;inset:0;touch-action:none;overflow:hidden;cursor:grab;display:flex;align-items:center;justify-content:center}
+.zstage.drag{cursor:grabbing}
+.zstage img{max-width:100%;max-height:100%;object-fit:contain;transform-origin:0 0;will-change:transform;user-select:none;-webkit-user-drag:none;position:absolute;left:0;top:0}
+.zbar{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 10px max(12px,env(safe-area-inset-left,0px));
+  background:linear-gradient(rgba(11,13,31,.85),rgba(11,13,31,0));z-index:2;pointer-events:none}
+.zbar>*{pointer-events:auto}
+.zbar .zcount{font:700 14px var(--font-texte);margin-right:auto}
+.zbar button,.znav{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(11,13,31,.6);color:#fff;font:700 22px/1 var(--font-titre);display:flex;align-items:center;justify-content:center}
+.znav{position:absolute;top:50%;transform:translateY(-50%);z-index:2}
+.znav.prev{left:max(10px,env(safe-area-inset-left,0px))}.znav.next{right:max(10px,env(safe-area-inset-right,0px))}
+.znav[hidden]{display:none}
+.zhint{position:absolute;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);font:600 13px var(--font-texte);color:rgba(255,255,255,.75);
+  background:rgba(0,0,0,.35);padding:6px 12px;border-radius:999px;white-space:nowrap;z-index:2;transition:opacity .4s}
 .nphotos{position:absolute;bottom:8px;left:8px;font:700 11px var(--font-texte);border-radius:6px;padding:3px 7px;background:var(--carte);color:var(--encre);box-shadow:0 2px 6px -2px rgba(0,0,0,.35)}
 .detail h2{font-size:26px;line-height:1.15}
 .meta{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px;margin:12px 0 0}
@@ -293,6 +313,15 @@ footer a{color:#fff}
 </button>
 
 <dialog id="dlgBook"><div class="sheet" id="bookBody"></div></dialog>
+<dialog id="dlgZoom" aria-label="Photo agrandie">
+  <div class="zstage" id="zStage"><img id="zImg" alt="" referrerpolicy="no-referrer" draggable="false"></div>
+  <div class="zbar"><span class="zcount" id="zCount"></span>
+    <button type="button" id="zOut" aria-label="Dézoomer">−</button><button type="button" id="zIn" aria-label="Zoomer">+</button>
+    <button type="button" id="zClose" aria-label="Fermer">×</button></div>
+  <button type="button" class="znav prev" id="zPrev" aria-label="Photo précédente">‹</button>
+  <button type="button" class="znav next" id="zNext" aria-label="Photo suivante">›</button>
+  <div class="zhint" id="zHint">Pincez ou touchez deux fois pour zoomer</div>
+</dialog>
 <dialog id="dlgSel"><div class="sheet" id="selBody"></div></dialog>
 <dialog id="dlgContact"><div class="sheet" id="contactBody"></div></dialog>
 <div class="toast" id="toast" hidden></div>
@@ -394,13 +423,15 @@ function remplirFiltres(){
 /* ---------- Affichage ---------- */
 function sliderHtml(l){
   const extras = (l.photos || []).filter(Boolean);
-  if(!extras.length) return `<div>${coverHtml(l)}</div>`;
+  const zoom = (l.img || l.img2) ? `<button type="button" class="zoombtn" data-zoom aria-label="Agrandir la photo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/></svg></button>` : "";
+  if(!extras.length) return `<div class="slider solo">${coverHtml(l)}${zoom}</div>`;
   const slides = [coverHtml(l), ...extras.map((u, i) => `<img class="cover" src="${esc(u)}" alt="Photo ${i + 2} de ${esc(l.titre)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`)];
   return `<div class="slider" aria-roledescription="carrousel" aria-label="Photos de ${esc(l.titre)}">
     <div class="slides" tabindex="0">${slides.join("")}</div>
     <button type="button" class="nav prev" data-slide="-1" aria-label="Photo précédente" disabled>‹</button>
     <button type="button" class="nav next" data-slide="1" aria-label="Photo suivante">›</button>
     <div class="dots">${slides.map((_, i) => `<button type="button" data-dot="${i}" aria-label="Photo ${i + 1} sur ${slides.length}" aria-current="${i === 0}"></button>`).join("")}</div>
+    ${zoom}
   </div>`;
 }
 function majSlider(sl){
@@ -419,6 +450,92 @@ document.addEventListener("scroll", (e) => { const sl = e.target.closest && e.ta
 document.addEventListener("keydown", (e) => {
   const box = document.activeElement && document.activeElement.closest && document.activeElement.closest(".slides"); if(!box) return;
   if(e.key === "ArrowRight" || e.key === "ArrowLeft"){ e.preventDefault(); box.scrollBy({ left: (e.key === "ArrowRight" ? 1 : -1) * box.clientWidth }); }
+});
+/* ---------- Visionneuse plein écran ---------- */
+const Z = { srcs: [], i: 0, s: 1, x: 0, y: 0, ptrs: new Map(), pinch: null, pan: null, lastTap: 0, swipe: null };
+const grand = (u) => String(u).replace(/=w\d+(-h\d+)?$/, "=w2000").replace(/=s\d+$/, "=s2000");   // photos Google Drive en grand
+function zoomOuvrir(sl, i){
+  Z.srcs = [...sl.querySelectorAll("img.cover")].map(im => im.currentSrc || im.src).filter(Boolean);
+  if(!Z.srcs.length) return;
+  Z.i = Math.max(0, Math.min(Z.srcs.length - 1, i)); $("dlgZoom").showModal(); zoomCharger();
+  $("zHint").style.opacity = 1; clearTimeout(Z.ht); Z.ht = setTimeout(() => { $("zHint").style.opacity = 0; }, 2600);
+}
+function zoomCharger(){
+  const img = $("zImg"), src = Z.srcs[Z.i], big = grand(src);
+  img.onerror = () => { if(img.src !== src){ img.src = src; } };
+  img.onload = () => zoomReset();
+  img.src = big; zoomReset();
+  $("zCount").textContent = Z.srcs.length > 1 ? `${Z.i + 1} / ${Z.srcs.length}` : "";
+  $("zPrev").hidden = Z.i <= 0; $("zNext").hidden = Z.i >= Z.srcs.length - 1;
+}
+function zoomBase(){   // taille de l'image « contenue » dans l'écran, centrée
+  const st = $("zStage").getBoundingClientRect(), img = $("zImg"), nw = img.naturalWidth || 1, nh = img.naturalHeight || 1;
+  const k = Math.min(st.width / nw, st.height / nh, 3); return { w: nw * k, h: nh * k, W: st.width, H: st.height };
+}
+function zoomAppliquer(anim){
+  const b = zoomBase(), img = $("zImg");
+  // garder l'image dans l'écran : pas de bord vide quand elle est plus grande que lui
+  const w = b.w * Z.s, h = b.h * Z.s;
+  Z.x = w <= b.W ? (b.W - w) / 2 : Math.min(0, Math.max(b.W - w, Z.x));
+  Z.y = h <= b.H ? (b.H - h) / 2 : Math.min(0, Math.max(b.H - h, Z.y));
+  img.style.width = b.w + "px"; img.style.height = b.h + "px"; img.style.maxWidth = "none"; img.style.maxHeight = "none";
+  img.style.transition = anim ? "transform .2s ease" : "none";
+  img.style.transform = `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;
+  $("zStage").style.cursor = Z.s > 1 ? "grab" : "zoom-in";
+}
+function zoomReset(){ Z.s = 1; Z.x = 0; Z.y = 0; zoomAppliquer(false); }
+function zoomA(ns, cx, cy, anim){   // zoom vers le point (cx, cy) de l'écran
+  ns = Math.max(1, Math.min(6, ns)); const r = $("zStage").getBoundingClientRect(); cx -= r.left; cy -= r.top;
+  Z.x = cx - (cx - Z.x) * ns / Z.s; Z.y = cy - (cy - Z.y) * ns / Z.s; Z.s = ns; zoomAppliquer(anim);
+}
+function zoomAller(d){ const n = Z.i + d; if(n < 0 || n >= Z.srcs.length) return; Z.i = n; zoomCharger(); }
+const zCentre = () => { const r = $("zStage").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+$("zIn").onclick = () => zoomA(Z.s * 1.6, ...zCentre(), true);
+$("zOut").onclick = () => zoomA(Z.s / 1.6, ...zCentre(), true);
+$("zClose").onclick = () => $("dlgZoom").close();
+$("zPrev").onclick = () => zoomAller(-1); $("zNext").onclick = () => zoomAller(1);
+addEventListener("resize", () => { if($("dlgZoom").open) zoomAppliquer(false); });
+$("dlgZoom").addEventListener("keydown", (e) => {
+  if(e.key === "ArrowRight") zoomAller(1); else if(e.key === "ArrowLeft") zoomAller(-1);
+  else if(e.key === "+" || e.key === "=") $("zIn").click(); else if(e.key === "-") $("zOut").click(); else return;
+  e.preventDefault();
+});
+const st = $("zStage");
+st.addEventListener("wheel", (e) => { e.preventDefault(); zoomA(Z.s * Math.exp(-e.deltaY * 0.0022), e.clientX, e.clientY, false); }, { passive: false });
+st.addEventListener("pointerdown", (e) => {
+  st.setPointerCapture(e.pointerId); Z.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if(Z.ptrs.size === 2){ const [a, b] = [...Z.ptrs.values()];
+    Z.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: Z.s, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, x: Z.x, y: Z.y }; Z.pan = null; Z.swipe = null; }
+  else if(Z.ptrs.size === 1){ Z.pan = { x: e.clientX, y: e.clientY, ox: Z.x, oy: Z.y }; Z.swipe = { x: e.clientX, y: e.clientY, t: Date.now() }; st.classList.add("drag"); }
+});
+st.addEventListener("pointermove", (e) => {
+  if(!Z.ptrs.has(e.pointerId)) return; Z.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if(Z.pinch && Z.ptrs.size >= 2){
+    const [a, b] = [...Z.ptrs.values()], p = Z.pinch, d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const ns = Math.max(1, Math.min(6, p.s * d / p.d)), r = st.getBoundingClientRect();
+    Z.x = (mx - r.left) - ((p.mx - r.left) - p.x) * ns / p.s; Z.y = (my - r.top) - ((p.my - r.top) - p.y) * ns / p.s; Z.s = ns; zoomAppliquer(false);
+  } else if(Z.pan && Z.s > 1){ Z.x = Z.pan.ox + e.clientX - Z.pan.x; Z.y = Z.pan.oy + e.clientY - Z.pan.y; zoomAppliquer(false); }
+});
+const zFin = (e) => {
+  Z.ptrs.delete(e.pointerId); st.classList.remove("drag");
+  if(Z.ptrs.size < 2) Z.pinch = null;
+  if(Z.ptrs.size === 1){ const [a] = [...Z.ptrs.values()]; Z.pan = { x: a.x, y: a.y, ox: Z.x, oy: Z.y }; return; }
+  if(e.type !== "pointerup" || !Z.swipe) { Z.pan = null; return; }
+  const dx = e.clientX - Z.swipe.x, dy = e.clientY - Z.swipe.y, dt = Date.now() - Z.swipe.t; Z.pan = null; Z.swipe = null;
+  if(Z.s <= 1.01 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5){ zoomAller(dx < 0 ? 1 : -1); return; }   // glisser : photo suivante
+  if(Math.hypot(dx, dy) < 10 && dt < 300){                                                                             // toucher
+    if(Date.now() - Z.lastTap < 320){ Z.lastTap = 0; if(Z.s > 1.05) { Z.s = 1; zoomAppliquer(true); } else zoomA(2.5, e.clientX, e.clientY, true); }
+    else Z.lastTap = Date.now();
+  }
+};
+st.addEventListener("pointerup", zFin); st.addEventListener("pointercancel", zFin);
+st.addEventListener("dblclick", (e) => e.preventDefault());
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-zoom], .detail img.cover"); if(!t) return;
+  const sl = t.closest(".slider"); if(!sl) return;
+  const box = sl.querySelector(".slides");
+  const i = t.matches("img") ? [...sl.querySelectorAll("img.cover")].indexOf(t) : (box ? Math.round(box.scrollLeft / Math.max(1, box.clientWidth)) : 0);
+  zoomOuvrir(sl, i);
 });
 function coverHtml(l, cls = "cover"){
   const i = livres.indexOf(l); const bg = PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
